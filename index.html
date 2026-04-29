@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3vs3 역할 분담 축구 - 모서리 탈출 버전</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            color: white;
+            font-family: sans-serif;
+        }
+        canvas {
+            background-color: #2e7d32;
+            border: 4px solid #ffffff;
+            border-radius: 8px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            max-width: 100%;
+            touch-action: none;
+        }
+        .controls {
+            margin-top: 15px;
+            text-align: center;
+            background: rgba(0,0,0,0.6);
+            padding: 12px;
+            border-radius: 10px;
+            font-size: 0.9rem;
+        }
+        #gameStatus {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border-radius: 15px;
+            pointer-events: none;
+            transition: opacity 0.5s;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="mb-4 text-center">
+        <h1 class="text-3xl font-bold mb-2">3 vs 3 역할 분담 축구</h1>
+        <div class="flex justify-center gap-8 text-xl">
+            <div id="scoreBoard">우리 팀: <span id="playerScore" class="font-mono text-blue-400">0</span></div>
+            <div id="aiScoreBoard">상대 팀: <span id="aiScore" class="font-mono text-red-400">0</span></div>
+        </div>
+    </div>
+
+    <div style="position: relative;">
+        <canvas id="gameCanvas"></canvas>
+        <div id="gameStatus">화살표 키를 눌러 경기를 시작하세요!</div>
+    </div>
+
+    <div class="controls">
+        <p>조작: 화살표 키 (이동) | 스페이스바 (슛)</p>
+        <p class="text-sm text-yellow-300">공이 구석에 끼면 자동으로 중앙으로 이동합니다!</p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const playerScoreEl = document.getElementById('playerScore');
+        const aiScoreEl = document.getElementById('aiScore');
+        const statusEl = document.getElementById('gameStatus');
+
+        canvas.width = 800;
+        canvas.height = 550;
+
+        let playerScore = 0;
+        let aiScore = 0;
+        let gameActive = false;
+
+        const goalWidth = 160;
+        const goalHeight = 15;
+        const fieldPadding = 20;
+
+        const ball = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            radius: 9,
+            dx: 0,
+            dy: 0,
+            friction: 0.985,
+            color: '#ffffff'
+        };
+
+        const teamBlue = [
+            { id: 'player', role: 'FW', x: 400, y: 450, radius: 18, speed: 4.5, color: '#2196F3', isUser: true },
+            { id: 'blueFW', role: 'FW', x: 250, y: 350, radius: 18, speed: 3.2, color: '#64B5F6', isUser: false },
+            { id: 'blueGK', role: 'GK', x: 400, y: 510, radius: 18, speed: 3.5, color: '#0D47A1', isUser: false }
+        ];
+
+        const teamRed = [
+            { id: 'redGK', role: 'GK', x: 400, y: 40, radius: 18, speed: 3.5, color: '#B71C1C', isUser: false },
+            { id: 'redFW1', role: 'FW', x: 250, y: 150, radius: 18, speed: 3.0, color: '#EF5350', isUser: false },
+            { id: 'redFW2', role: 'FW', x: 550, y: 150, radius: 18, speed: 3.0, color: '#EF5350', isUser: false }
+        ];
+
+        const allPlayers = [...teamBlue, ...teamRed];
+
+        const keys = {};
+        window.addEventListener('keydown', e => {
+            keys[e.code] = true;
+            if (!gameActive && (e.code.includes('Arrow'))) {
+                startGame();
+            }
+        });
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        function startGame() {
+            gameActive = true;
+            statusEl.style.opacity = '0';
+        }
+
+        function drawField() {
+            ctx.fillStyle = '#2e7d32';
+            ctx.fillRect(0,0,canvas.width, canvas.height);
+            
+            ctx.strokeStyle = 'white';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(fieldPadding, fieldPadding, canvas.width - fieldPadding * 2, canvas.height - fieldPadding * 2);
+
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(fieldPadding, canvas.height / 2);
+            ctx.lineTo(canvas.width - fieldPadding, canvas.height / 2);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(canvas.width / 2, canvas.height / 2, 60, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = 'white';
+            ctx.fillRect(canvas.width / 2 - goalWidth / 2, fieldPadding - 5, goalWidth, goalHeight);
+            ctx.fillRect(canvas.width / 2 - goalWidth / 2, canvas.height - fieldPadding - goalHeight + 5, goalWidth, goalHeight);
+        }
+
+        function drawEntity(p) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+            ctx.fillStyle = p.color;
+            ctx.fill();
+            
+            if (p.isUser) {
+                ctx.strokeStyle = '#FFEB3B';
+                ctx.lineWidth = 4;
+            } else {
+                ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+                ctx.lineWidth = 2;
+            }
+            ctx.stroke();
+            
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 10px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(p.role, p.x, p.y + 4);
+        }
+
+        function drawBall() {
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = ball.color;
+            ctx.fill();
+            ctx.strokeStyle = 'black';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+        }
+
+        function handleAI(p, isTeammate) {
+            if (!gameActive) return;
+
+            let targetX, targetY;
+            if (p.role === 'GK') {
+                targetX = ball.x;
+                targetY = isTeammate ? canvas.height - 50 : 50;
+                targetX = Math.max(canvas.width/2 - goalWidth/2, Math.min(canvas.width/2 + goalWidth/2, targetX));
+            } else {
+                targetX = ball.x;
+                targetY = ball.y;
+            }
+
+            const dx = targetX - p.x;
+            const dy = targetY - p.y;
+            const dist = Math.sqrt(dx*dx + dy*dy);
+            
+            if (dist > 5) {
+                p.x += (dx / dist) * p.speed;
+                p.y += (dy / dist) * p.speed;
+            }
+            
+            p.x = Math.max(fieldPadding + p.radius, Math.min(canvas.width - fieldPadding - p.radius, p.x));
+            p.y = Math.max(fieldPadding + p.radius, Math.min(canvas.height - fieldPadding - p.radius, p.y));
+        }
+
+        function update() {
+            const user = teamBlue[0];
+            
+            if (keys['ArrowUp']) user.y -= user.speed;
+            if (keys['ArrowDown']) user.y += user.speed;
+            if (keys['ArrowLeft']) user.x -= user.speed;
+            if (keys['ArrowRight']) user.x += user.speed;
+
+            user.x = Math.max(fieldPadding + user.radius, Math.min(canvas.width - fieldPadding - user.radius, user.x));
+            user.y = Math.max(fieldPadding + user.radius, Math.min(canvas.height - fieldPadding - user.radius, user.y));
+
+            if (gameActive) {
+                teamBlue.slice(1).forEach(p => handleAI(p, true));
+                teamRed.forEach(p => handleAI(p, false));
+
+                ball.x += ball.dx;
+                ball.y += ball.dy;
+                ball.dx *= ball.friction;
+                ball.dy *= ball.friction;
+                
+                const leftWall = fieldPadding + ball.radius;
+                const rightWall = canvas.width - fieldPadding - ball.radius;
+                const topWall = fieldPadding + ball.radius;
+                const bottomWall = canvas.height - fieldPadding - ball.radius;
+
+                // --- Corner Recovery Logic ---
+                // If ball is in a corner (within 40px of edge) and moving slowly, reset to center
+                const isNearCornerX = (ball.x < leftWall + 30 || ball.x > rightWall - 30);
+                const isNearCornerY = (ball.y < topWall + 30 || ball.y > bottomWall - 30);
+                const isMovingSlowly = Math.abs(ball.dx) < 0.5 && Math.abs(ball.dy) < 0.5;
+
+                if (isNearCornerX && isNearCornerY && isMovingSlowly) {
+                    ball.x = canvas.width / 2;
+                    ball.y = canvas.height / 2;
+                    ball.dx = 0;
+                    ball.dy = 0;
+                }
+
+                if (ball.x < leftWall) {
+                    ball.x = leftWall;
+                    ball.dx = Math.abs(ball.dx) * 0.8 + 1;
+                } else if (ball.x > rightWall) {
+                    ball.x = rightWall;
+                    ball.dx = -Math.abs(ball.dx) * 0.8 - 1;
+                }
+
+                const inGoalX = ball.x > canvas.width / 2 - goalWidth / 2 && ball.x < canvas.width / 2 + goalWidth / 2;
+                
+                if (inGoalX) {
+                    if (ball.y < fieldPadding) {
+                        playerScore++;
+                        resetPositions("우리 팀 득점!");
+                    } else if (ball.y > canvas.height - fieldPadding) {
+                        aiScore++;
+                        resetPositions("상대 팀 득점!");
+                    }
+                } else {
+                    if (ball.y < topWall) {
+                        ball.y = topWall;
+                        ball.dy = Math.abs(ball.dy) * 0.8 + 1;
+                    } else if (ball.y > bottomWall) {
+                        ball.y = bottomWall;
+                        ball.dy = -Math.abs(ball.dy) * 0.8 - 1;
+                    }
+                }
+            }
+
+            allPlayers.forEach(p => {
+                const dx = ball.x - p.x;
+                const dy = ball.y - p.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < p.radius + ball.radius) {
+                    if (!gameActive) startGame();
+                    const angle = Math.atan2(dy, dx);
+                    const push = 5.5;
+                    ball.dx = Math.cos(angle) * push;
+                    ball.dy = Math.sin(angle) * push;
+                    const overlap = p.radius + ball.radius - dist;
+                    ball.x += Math.cos(angle) * (overlap + 1);
+                    ball.y += Math.sin(angle) * (overlap + 1);
+                }
+            });
+
+            for (let i = 0; i < allPlayers.length; i++) {
+                for (let j = i + 1; j < allPlayers.length; j++) {
+                    const p1 = allPlayers[i];
+                    const p2 = allPlayers[j];
+                    const dx = p2.x - p1.x;
+                    const dy = p2.y - p1.y;
+                    const dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist < p1.radius + p2.radius) {
+                        const angle = Math.atan2(dy, dx);
+                        const overlap = (p1.radius + p2.radius - dist) / 2;
+                        p1.x -= Math.cos(angle) * overlap;
+                        p1.y -= Math.sin(angle) * overlap;
+                        p2.x += Math.cos(angle) * overlap;
+                        p2.y += Math.sin(angle) * overlap;
+                    }
+                }
+            }
+
+            if (keys['Space']) {
+                const dist = Math.hypot(user.x - ball.x, user.y - ball.y);
+                if (dist < user.radius + ball.radius + 15) {
+                    const angle = Math.atan2(ball.y - user.y, ball.x - user.x);
+                    ball.dx = Math.cos(angle) * 20;
+                    ball.dy = Math.sin(angle) * 20;
+                }
+            }
+
+            playerScoreEl.innerText = playerScore;
+            aiScoreEl.innerText = aiScore;
+        }
+
+        function resetPositions(msg) {
+            gameActive = false;
+            statusEl.style.opacity = '1';
+            statusEl.innerText = msg + " 다시 시작하려면 움직이세요.";
+            
+            ball.x = canvas.width / 2;
+            ball.y = canvas.height / 2;
+            ball.dx = 0;
+            ball.dy = 0;
+
+            teamBlue[0].x = 400; teamBlue[0].y = 450;
+            teamBlue[1].x = 250; teamBlue[1].y = 350;
+            teamBlue[2].x = 400; teamBlue[2].y = 510;
+
+            teamRed[0].x = 400; teamRed[0].y = 40;
+            teamRed[1].x = 250; teamRed[1].y = 150;
+            teamRed[2].x = 550; teamRed[2].y = 150;
+        }
+
+        function gameLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawField();
+            allPlayers.forEach(drawEntity);
+            drawBall();
+            update();
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.onload = gameLoop;
+    </script>
+</body>
+</html>
